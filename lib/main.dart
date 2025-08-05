@@ -15,17 +15,181 @@ import 'dart:ui';
 const String notificationChannelId = 'download_channel';
 const String notificationChannelName = 'Descargas de Música';
 
+// Configuración para controles multimedia
+const String mediaChannelId = 'music_playback_channel';
+const String mediaChannelName = 'Reproducción de Música';
+const int mediaNotificationId = 1001;
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeService();
   runApp(const MyApp());
 }
 
+// ============================================================================
+// SERVICIO DE NOTIFICACIONES MULTIMEDIA
+// ============================================================================
+
+class MediaNotificationService {
+  static final FlutterLocalNotificationsPlugin _flutterLocalNotificationsPlugin =
+      FlutterLocalNotificationsPlugin();
+  static bool _isInitialized = false;
+  static String? _currentSongName;
+  static bool _isPlaying = false;
+
+  static Function()? onPlayPause;
+  static Function()? onPrevious;
+  static Function()? onNext;
+  static Function()? onClose;
+
+  static Future<void> initialize() async {
+    if (_isInitialized) return;
+
+    const AndroidNotificationChannel channel = AndroidNotificationChannel(
+      mediaChannelId,
+      mediaChannelName,
+      description: 'Controles de reproducción de música',
+      importance: Importance.low,
+      playSound: false,
+      enableVibration: false,
+      showBadge: false,
+    );
+
+    await _flutterLocalNotificationsPlugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
+
+    const AndroidInitializationSettings initializationSettingsAndroid =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+
+    const InitializationSettings initializationSettings = InitializationSettings(
+      android: initializationSettingsAndroid,
+    );
+
+    await _flutterLocalNotificationsPlugin.initialize(
+      initializationSettings,
+      onDidReceiveNotificationResponse: _onNotificationTap,
+    );
+
+    _isInitialized = true;
+    print('✅ MediaNotificationService inicializado');
+  }
+
+  static void _onNotificationTap(NotificationResponse notificationResponse) {
+    final payload = notificationResponse.payload;
+    print('🎵 Acción de notificación: $payload');
+
+    switch (payload) {
+      case 'play_pause':
+        onPlayPause?.call();
+        break;
+      case 'previous':
+        onPrevious?.call();
+        break;
+      case 'next':
+        onNext?.call();
+        break;
+      case 'close':
+        onClose?.call();
+        break;
+    }
+  }
+
+  static Future<void> showMediaNotification({
+    required String songName,
+    required bool isPlaying,
+  }) async {
+    if (!_isInitialized) await initialize();
+
+    _currentSongName = songName;
+    _isPlaying = isPlaying;
+
+    final AndroidNotificationDetails androidNotificationDetails = AndroidNotificationDetails(
+      mediaChannelId,
+      mediaChannelName,
+      channelDescription: 'Controles de reproducción de música',
+      importance: Importance.low,
+      priority: Priority.low,
+      ongoing: true,
+      autoCancel: false,
+      showWhen: false,
+      usesChronometer: false,
+      playSound: false,
+      enableVibration: false,
+      icon: '@mipmap/ic_launcher',
+      largeIcon: const DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
+      category: AndroidNotificationCategory.transport,
+      visibility: NotificationVisibility.public,
+      actions: [
+        AndroidNotificationAction(
+          'previous',
+          'Anterior',
+          icon: DrawableResourceAndroidBitmap('@drawable/ic_skip_previous'),
+          showsUserInterface: false,
+        ),
+        AndroidNotificationAction(
+          'play_pause',
+          isPlaying ? 'Pausar' : 'Reproducir',
+          icon: DrawableResourceAndroidBitmap(isPlaying ? '@drawable/ic_pause' : '@drawable/ic_play'),
+          showsUserInterface: false,
+        ),
+        AndroidNotificationAction(
+          'next',
+          'Siguiente',
+          icon: DrawableResourceAndroidBitmap('@drawable/ic_skip_next'),
+          showsUserInterface: false,
+        ),
+        AndroidNotificationAction(
+          'close',
+          'Cerrar',
+          icon: DrawableResourceAndroidBitmap('@drawable/ic_close'),
+          showsUserInterface: false,
+        ),
+      ],
+      styleInformation: const MediaStyleInformation(), // Estilo moderno tipo Spotify
+    );
+
+    final NotificationDetails notificationDetails = NotificationDetails(
+      android: androidNotificationDetails,
+    );
+
+    await _flutterLocalNotificationsPlugin.show(
+      mediaNotificationId,
+      'Fabichelo',
+      songName,
+      notificationDetails,
+      payload: 'media_notification',
+    );
+
+    print('🎵 Notificación multimedia mostrada: $songName (${isPlaying ? "Reproduciendo" : "Pausado"})');
+  }
+
+  static Future<void> updatePlaybackState({
+    required String songName,
+    required bool isPlaying,
+  }) async {
+    await showMediaNotification(
+      songName: songName,
+      isPlaying: isPlaying,
+    );
+  }
+
+  static Future<void> hideMediaNotification() async {
+    await _flutterLocalNotificationsPlugin.cancel(mediaNotificationId);
+    _currentSongName = null;
+    _isPlaying = false;
+    print('🎵 Notificación multimedia oculta');
+  }
+
+  static bool get hasActiveNotification => _currentSongName != null;
+  static String? get currentSongName => _currentSongName;
+  static bool get isPlaying => _isPlaying;
+}
+
 // Inicializar el servicio de segundo plano
 Future<void> initializeService() async {
   final service = FlutterBackgroundService();
-  
-  // Configurar notificaciones
+
   const AndroidNotificationChannel channel = AndroidNotificationChannel(
     notificationChannelId,
     notificationChannelName,
@@ -62,19 +226,17 @@ Future<void> initializeService() async {
 @pragma('vm:entry-point')
 void onStart(ServiceInstance service) async {
   DartPluginRegistrant.ensureInitialized();
-  
+
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
-  // Escuchar comandos de descarga
   service.on('startDownload').listen((event) async {
     final url = event!['url'] as String;
     final downloadId = event['downloadId'] as String;
-    
+
     print('🌐 Servicio: Iniciando descarga $downloadId');
-    
+
     try {
-      // Actualizar notificación
       flutterLocalNotificationsPlugin.show(
         downloadId.hashCode,
         'Descargando música',
@@ -92,18 +254,16 @@ void onStart(ServiceInstance service) async {
         ),
       );
 
-      // Hacer la descarga
       await _performDownload(url, downloadId, service, flutterLocalNotificationsPlugin);
-      
+
     } catch (e) {
       print('❌ Servicio: Error en descarga $downloadId: $e');
-      
-      // Notificar error
+
       service.invoke('downloadError', {
         'downloadId': downloadId,
         'error': e.toString(),
       });
-      
+
       flutterLocalNotificationsPlugin.show(
         downloadId.hashCode,
         'Error en descarga',
@@ -126,13 +286,12 @@ void onStart(ServiceInstance service) async {
 }
 
 Future<void> _performDownload(
-  String url, 
-  String downloadId, 
+  String url,
+  String downloadId,
   ServiceInstance service,
   FlutterLocalNotificationsPlugin notificationsPlugin,
 ) async {
   try {
-    // Notificar que está obteniendo información
     service.invoke('downloadProgress', {
       'downloadId': downloadId,
       'progress': 0,
@@ -140,7 +299,6 @@ Future<void> _performDownload(
       'filename': 'Obteniendo información...',
     });
 
-    // Obtener información del video con timeout más largo
     final response = await http.post(
       Uri.parse('https://servermusica-1.onrender.com/download'),
       headers: {
@@ -148,7 +306,7 @@ Future<void> _performDownload(
         'Connection': 'keep-alive',
       },
       body: jsonEncode({'url': url}),
-    ).timeout(const Duration(minutes: 5)); // Timeout más largo
+    ).timeout(const Duration(minutes: 5));
 
     if (response.statusCode != 200) {
       final error = jsonDecode(response.body)['error'] ?? 'Error del servidor';
@@ -159,7 +317,6 @@ Future<void> _performDownload(
     final filename = data['file'] as String;
     final downloadUrl = 'https://servermusica-1.onrender.com/downloads/$filename';
 
-    // Actualizar con el nombre del archivo
     service.invoke('downloadProgress', {
       'downloadId': downloadId,
       'progress': 10,
@@ -167,18 +324,16 @@ Future<void> _performDownload(
       'filename': filename,
     });
 
-    // Obtener directorio de música
     final Directory musicDir = await _getMusicDirectory();
     final String savePath = '${musicDir.path}/$filename';
 
     print('📥 Servicio: Descargando desde $downloadUrl');
-    
-    // Descargar archivo con progreso
+
     final request = http.Request('GET', Uri.parse(downloadUrl));
     request.headers['Connection'] = 'keep-alive';
-    
+
     final streamedResponse = await http.Client().send(request);
-    
+
     if (streamedResponse.statusCode != 200) {
       throw Exception('Error al descargar el archivo: ${streamedResponse.statusCode}');
     }
@@ -190,11 +345,10 @@ Future<void> _performDownload(
     await for (final chunk in streamedResponse.stream) {
       bytes.addAll(chunk);
       downloaded += chunk.length;
-      
+
       if (total > 0) {
-        final progress = (downloaded / total * 90).round() + 10; // 10-100%
-        
-        // Actualizar progreso cada 5%
+        final progress = (downloaded / total * 90).round() + 10;
+
         if (progress % 5 == 0) {
           service.invoke('downloadProgress', {
             'downloadId': downloadId,
@@ -203,7 +357,6 @@ Future<void> _performDownload(
             'filename': filename,
           });
 
-          // Actualizar notificación
           notificationsPlugin.show(
             downloadId.hashCode,
             'Descargando: $filename',
@@ -224,19 +377,16 @@ Future<void> _performDownload(
       }
     }
 
-    // Guardar archivo
     final file = File(savePath);
     await file.writeAsBytes(bytes);
 
     if (await file.exists() && await file.length() > 0) {
-      // Descarga completada
       service.invoke('downloadCompleted', {
         'downloadId': downloadId,
         'filename': filename,
         'path': savePath,
       });
 
-      // Notificación de éxito
       notificationsPlugin.show(
         downloadId.hashCode,
         'Descarga completada',
@@ -279,7 +429,6 @@ Future<Directory> _getMusicDirectory() async {
     await directory.create(recursive: true);
   }
 
-  // Crear archivo .nomedia
   final nomediaFile = File('${directory.path}/.nomedia');
   if (!await nomediaFile.exists()) {
     await nomediaFile.create();
@@ -316,6 +465,10 @@ class MyApp extends StatelessWidget {
   }
 }
 
+// ============================================================================
+// SERVICIO DE MÚSICA CON CONTROLES MULTIMEDIA INTEGRADOS
+// ============================================================================
+
 // Singleton para el servicio de música - OPTIMIZACIÓN CLAVE
 class MusicService {
   static final MusicService _instance = MusicService._internal();
@@ -327,29 +480,31 @@ class MusicService {
   File? _currentSong;
   int _currentIndex = 0;
   bool _isInitialized = false;
-  
+
   // StreamControllers optimizados con valores iniciales
   final _songsController = StreamController<List<File>>.broadcast();
   final _currentSongController = StreamController<File?>.broadcast();
-  
+
   Stream<List<File>> get songsStream => _songsController.stream;
   Stream<File?> get currentSongStream => _currentSongController.stream;
-  
+
   // Métodos para obtener el estado actual inmediatamente
   List<File> getCurrentSongs() => _songs;
   File? getCurrentSong() => _currentSong;
-  
+
   List<File> get songs => _songs;
   File? get currentSong => _currentSong;
   AudioPlayer get audioPlayer => _audioPlayer;
 
   Future<void> initialize() async {
     if (_isInitialized) return;
-    
+
     print('🎵 Inicializando MusicService...');
     await _requestPermissions();
     await loadSongs();
     _setupAudioPlayer();
+    _setupMediaNotificationCallbacks();
+    await MediaNotificationService.initialize();
     _isInitialized = true;
     print('✅ MusicService inicializado');
   }
@@ -360,6 +515,42 @@ class MusicService {
         playNext();
       }
     });
+
+    // Escuchar cambios en el estado de reproducción para actualizar la notificación
+    _audioPlayer.playingStream.listen((isPlaying) {
+      _updateMediaNotification(isPlaying);
+    });
+  }
+
+  void _setupMediaNotificationCallbacks() {
+    MediaNotificationService.onPlayPause = () async {
+      try {
+        await pauseResume();
+      } catch (e) {
+        print('Error en play/pause desde notificación: $e');
+      }
+    };
+    MediaNotificationService.onPrevious = () async {
+      try {
+        await playPrevious();
+      } catch (e) {
+        print('Error en previous desde notificación: $e');
+      }
+    };
+    MediaNotificationService.onNext = () async {
+      try {
+        await playNext();
+      } catch (e) {
+        print('Error en next desde notificación: $e');
+      }
+    };
+    MediaNotificationService.onClose = () async {
+      try {
+        await stopPlayback();
+      } catch (e) {
+        print('Error en close desde notificación: $e');
+      }
+    };
   }
 
   Future<void> _requestPermissions() async {
@@ -379,33 +570,34 @@ class MusicService {
   Future<void> loadSongs() async {
     try {
       final musicDir = await getMusicDirectory();
-      
+
       if (!await musicDir.exists()) {
         _songs = [];
         _songsController.add(_songs);
         return;
       }
-      
+
       final allFiles = await musicDir.list().toList();
       final audioFiles = allFiles
           .where((file) => file is File && _isAudioFile(file.path))
           .map((file) => File(file.path))
           .toList();
-      
+
       audioFiles.sort((a, b) => a.path.split('/').last.compareTo(b.path.split('/').last));
-      
+
       _songs = audioFiles;
       _songsController.add(_songs);
-      
+
       // Actualizar índice si la canción actual ya no existe
       if (_currentSong != null && !_songs.contains(_currentSong)) {
         _currentSong = null;
         _currentSongController.add(null);
         _currentIndex = 0;
+        await MediaNotificationService.hideMediaNotification();
       }
-      
+
       print('🎶 Canciones cargadas: ${_songs.length}');
-      
+
     } catch (e) {
       print('❌ Error cargando canciones: $e');
       _songs = [];
@@ -429,17 +621,17 @@ class MusicService {
         print('❌ El archivo no existe: ${song.path}');
         return;
       }
-      
+
       print('🎵 Reproduciendo: ${getSongName(song)}');
-      
+
       // SIEMPRE establecer la canción actual PRIMERO
       _currentSong = song;
       _currentIndex = _songs.indexOf(song);
-      
+
       // Notificar INMEDIATAMENTE el cambio
       _currentSongController.add(_currentSong);
       print('✅ Canción establecida como actual: ${getSongName(song)}');
-      
+
       // Si es la misma canción que ya está cargada, solo cambiar play/pause
       if (_audioPlayer.audioSource != null) {
         final currentPath = (_audioPlayer.audioSource as UriAudioSource?)?.uri.toFilePath();
@@ -454,14 +646,14 @@ class MusicService {
           return;
         }
       }
-      
+
       // Cargar y reproducir nueva canción
       await _audioPlayer.stop();
       await _audioPlayer.setFilePath(song.path);
       await _audioPlayer.play();
-      
+
       print('🎶 Reproduciendo nueva canción: ${getSongName(song)}');
-      
+
     } catch (e) {
       print('❌ Error reproduciendo canción: $e');
       // En caso de error, mantener la canción como actual para que aparezca el mini player
@@ -503,19 +695,42 @@ class MusicService {
     }
   }
 
+  // Detener completamente la reproducción y ocultar notificación
+  Future<void> stopPlayback() async {
+    try {
+      await _audioPlayer.stop();
+      _currentSong = null;
+      _currentSongController.add(null);
+      await MediaNotificationService.hideMediaNotification();
+      print('🛑 Reproducción detenida completamente');
+    } catch (e) {
+      print('❌ Error deteniendo reproducción: $e');
+    }
+  }
+
   Future<void> deleteSong(File song) async {
     try {
       if (_currentSong == song) {
-        await _audioPlayer.stop();
-        _currentSong = null;
-        _currentSongController.add(null);
+        await stopPlayback();
       }
-      
+
       await song.delete();
       await loadSongs();
-      
+
     } catch (e) {
       print('❌ Error eliminando canción: $e');
+    }
+  }
+
+  // Actualizar notificación multimedia
+  void _updateMediaNotification(bool isPlaying) {
+    if (_currentSong != null && isAppInBackground) {
+      final songName = getSongName(_currentSong!);
+      MediaNotificationService.updatePlaybackState(
+        songName: songName,
+        isPlaying: isPlaying,
+      );
+      print('🎵 Notificación actualizada: $songName (${isPlaying ? "Playing" : "Paused"})');
     }
   }
 
@@ -523,6 +738,7 @@ class MusicService {
     _audioPlayer.dispose();
     _songsController.close();
     _currentSongController.close();
+    MediaNotificationService.hideMediaNotification();
     _isInitialized = false;
   }
 }
@@ -708,22 +924,36 @@ class MainPage extends StatefulWidget {
   _MainPageState createState() => _MainPageState();
 }
 
-class _MainPageState extends State<MainPage> with TickerProviderStateMixin {
+class _MainPageState extends State<MainPage> with TickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
   final MusicService _musicService = MusicService();
-  
+  bool isAppInBackground = false;
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _musicService.initialize();
     DownloadService.initialize();
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      isAppInBackground = true;
+      // ...
+    } else if (state == AppLifecycleState.resumed) {
+      isAppInBackground = false;
+      // ...
+    }
   }
 
   @override
@@ -1567,8 +1797,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                               size: 40,
                               color: Colors.white,
                             ),
-                          ),
-                        );
+                          );
                       },
                     ),
                     Container(
@@ -1615,6 +1844,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                   },
                 ),
                 const SizedBox(height: 20),
+
               ],
             ),
           );
