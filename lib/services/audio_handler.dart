@@ -17,19 +17,25 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   File? get currentSong => _currentSong;
 
   Future<void> initialize() async {
-    // Configurar listeners
-    _audioPlayer.playbackEventStream.map(_transformEvent).pipe(playbackState);
-    _audioPlayer.positionStream.listen((position) {
-      // No necesitamos actualizar manualmente la posición
-      // Se actualiza automáticamente con _transformEvent
-    });
+    try {
+      print('🎧 Inicializando AudioHandler...');
+      
+      // Configurar listeners para el estado de reproducción
+      _audioPlayer.playbackEventStream.map(_transformEvent).pipe(playbackState);
+      
+      // Listener para cuando termine la canción
+      _audioPlayer.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed && 
+            state.playing == false) {
+          skipToNext();
+        }
+      });
 
-    // Cuando termine la canción, pasar a la siguiente
-    _audioPlayer.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        skipToNext();
-      }
-    });
+      print('✅ AudioHandler inicializado');
+    } catch (e) {
+      print('❌ Error inicializando AudioHandler: $e');
+      rethrow;
+    }
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
@@ -67,41 +73,60 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _updateQueue() {
-    queue.add(_playlist.map((song) => MediaItem(
-      id: song.path,
-      album: 'Fabichelo',
-      title: _getSongName(song),
-      artist: 'Fabichelo',
-      duration: Duration.zero, // Se actualizará cuando se cargue
-      // Ícono se configura en el AndroidManifest
-    )).toList());
+    try {
+      final queueItems = _playlist.map((song) => MediaItem(
+        id: song.path,
+        album: 'Fabichelo',
+        title: _getSongName(song),
+        artist: 'Fabichelo',
+        duration: Duration.zero, // Se actualizará cuando se cargue
+        artUri: null, // Sin artwork por ahora
+      )).toList();
+      
+      queue.add(queueItems);
+    } catch (e) {
+      print('Error actualizando queue: $e');
+    }
   }
 
   String _getSongName(File song) {
-    return song.path.split('/').last
-        .replaceAll(RegExp(r'\.(mp3|webm|m4a|wav|aac|ogg)$', caseSensitive: false), '');
+    try {
+      return song.path.split('/').last
+          .replaceAll(RegExp(r'\.(mp3|webm|m4a|wav|aac|ogg)$', caseSensitive: false), '');
+    } catch (e) {
+      return 'Canción sin nombre';
+    }
   }
 
   Future<void> playSong(File song) async {
-    _currentSong = song;
-    _currentIndex = _playlist.indexOf(song);
-    
     try {
+      if (!_playlist.contains(song)) {
+        print('⚠️ Canción no está en la playlist, agregando...');
+        _playlist.add(song);
+        _updateQueue();
+      }
+      
+      _currentSong = song;
+      _currentIndex = _playlist.indexOf(song);
+      
+      print('🎵 Configurando archivo: ${song.path}');
       await _audioPlayer.setFilePath(song.path);
       
-      // Actualizar MediaItem actual con ícono correcto
+      // Actualizar MediaItem actual
+      final duration = _audioPlayer.duration ?? Duration.zero;
       mediaItem.add(MediaItem(
         id: song.path,
         album: 'Fabichelo',
         title: _getSongName(song),
         artist: 'Fabichelo',
-        duration: _audioPlayer.duration ?? Duration.zero,
-        // Ícono de notificación se configura automáticamente
+        duration: duration,
+        artUri: null,
       ));
       
       await play();
     } catch (e) {
-      print('Error al reproducir canción: $e');
+      print('❌ Error al reproducir canción: $e');
+      // No relanzar el error para evitar crashes
     }
   }
 
@@ -110,7 +135,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     try {
       await _audioPlayer.play();
     } catch (e) {
-      print('Error en play: $e');
+      print('❌ Error en play: $e');
     }
   }
 
@@ -119,7 +144,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     try {
       await _audioPlayer.pause();
     } catch (e) {
-      print('Error en pause: $e');
+      print('❌ Error en pause: $e');
     }
   }
 
@@ -129,7 +154,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
       await _audioPlayer.stop();
       await super.stop();
     } catch (e) {
-      print('Error en stop: $e');
+      print('❌ Error en stop: $e');
     }
   }
 
@@ -138,7 +163,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     try {
       await _audioPlayer.seek(position);
     } catch (e) {
-      print('Error en seek: $e');
+      print('❌ Error en seek: $e');
     }
   }
 
@@ -146,37 +171,61 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToNext() async {
     if (_playlist.isEmpty) return;
     
-    _currentIndex = (_currentIndex + 1) % _playlist.length;
-    await playSong(_playlist[_currentIndex]);
+    try {
+      _currentIndex = (_currentIndex + 1) % _playlist.length;
+      await playSong(_playlist[_currentIndex]);
+    } catch (e) {
+      print('❌ Error en skipToNext: $e');
+    }
   }
 
   @override
   Future<void> skipToPrevious() async {
     if (_playlist.isEmpty) return;
     
-    _currentIndex = _currentIndex > 0 ? _currentIndex - 1 : _playlist.length - 1;
-    await playSong(_playlist[_currentIndex]);
+    try {
+      _currentIndex = _currentIndex > 0 ? _currentIndex - 1 : _playlist.length - 1;
+      await playSong(_playlist[_currentIndex]);
+    } catch (e) {
+      print('❌ Error en skipToPrevious: $e');
+    }
   }
 
   @override
   Future<void> skipToQueueItem(int index) async {
     if (index >= 0 && index < _playlist.length) {
-      _currentIndex = index;
-      await playSong(_playlist[index]);
+      try {
+        _currentIndex = index;
+        await playSong(_playlist[index]);
+      } catch (e) {
+        print('❌ Error en skipToQueueItem: $e');
+      }
     }
   }
 
   Future<void> setVolume(double volume) async {
-    await _audioPlayer.setVolume(volume);
+    try {
+      await _audioPlayer.setVolume(volume);
+    } catch (e) {
+      print('❌ Error configurando volumen: $e');
+    }
   }
 
   @override
   Future<void> onTaskRemoved() async {
-    // Detener el servicio cuando se elimine la app de recientes
-    await stop();
+    try {
+      // Detener el servicio cuando se elimine la app de recientes
+      await stop();
+    } catch (e) {
+      print('❌ Error en onTaskRemoved: $e');
+    }
   }
 
   void dispose() {
-    _audioPlayer.dispose();
+    try {
+      _audioPlayer.dispose();
+    } catch (e) {
+      print('❌ Error disposing AudioPlayer: $e');
+    }
   }
 }
