@@ -11,7 +11,7 @@ class MusicService {
   factory MusicService() => _instance;
   MusicService._internal();
 
-  MyAudioHandler? _audioHandler;
+  MusicAudioHandler? _audioHandler;
   AudioPlayer? _fallbackPlayer;
   List<File> _songs = [];
   File? _currentSong;
@@ -27,10 +27,13 @@ class MusicService {
   List<File> getCurrentSongs() => _songs;
   File? getCurrentSong() => _currentSong;
   
-  List<File> get songs => _songs;
-  File? get currentSong => _currentSong;
-  AudioPlayer get audioPlayer => 
-    _useAudioService ? (_audioHandler?.audioPlayer ?? _getFallbackPlayer()) : _getFallbackPlayer();
+  // Getter para el reproductor de audio
+  AudioPlayer get audioPlayer {
+    if (_useAudioService && _audioHandler != null) {
+      return _audioHandler!.audioPlayer;
+    }
+    return _getFallbackPlayer();
+  }
 
   AudioPlayer _getFallbackPlayer() {
     _fallbackPlayer ??= AudioPlayer();
@@ -44,18 +47,23 @@ class MusicService {
       print('🎵 Inicializando MusicService...');
       
       await _requestPermissions();
-      
-      // Intentar inicializar AudioService primero
       await _initializeAudioService();
       
-      // Si falló AudioService, usar reproductor simple
       if (!_useAudioService) {
+        print('⚠️ AudioService no disponible, usando reproductor básico');
         _initializeFallbackPlayer();
+      } else {
+        print('✅ AudioService disponible y configurado');
       }
       
       await loadSongs();
+      _setupListeners();
+      
       _isInitialized = true;
-      print('✅ MusicService inicializado');
+      print('✅ MusicService inicializado correctamente');
+      
+      // Debug inicial
+      _debugServiceStatus();
       
     } catch (e) {
       print('❌ Error crítico en MusicService.initialize(): $e');
@@ -68,23 +76,40 @@ class MusicService {
 
   Future<void> _initializeAudioService() async {
     try {
+      print('🔧 Configurando AudioService...');
+      
+      // Verificar si ya está inicializado
+      if (AudioService.running) {
+        print('⚠️ AudioService ya estaba corriendo');
+      }
+      
       _audioHandler = await AudioService.init(
-        builder: () => MyAudioHandler(),
-        config: const AudioServiceConfig(
-          androidNotificationChannelId: 'com.example.mi_musica_app.channel',
-          androidNotificationChannelName: 'Fabichelo Music',
+        builder: () => MusicAudioHandler.instance,
+        config: AudioServiceConfig(
+          androidNotificationChannelId: 'com.example.mi_musica_app.music_channel',
+          androidNotificationChannelName: 'Fabichelo Music Player',
+          androidNotificationChannelDescription: 'Controles de música de Fabichelo',
           androidNotificationOngoing: true,
+          androidNotificationClickStartsActivity: true,
           androidResumeOnClick: true,
+          androidStopForegroundOnPause: false, // IMPORTANTE: No parar el foreground
+          preloadArtwork: false,
+          artDownscaleWidth: 144,
+          artDownscaleHeight: 144,
+          fastForwardInterval: const Duration(seconds: 10),
+          rewindInterval: const Duration(seconds: 10),
         ),
       );
 
       await _audioHandler!.initialize();
       _useAudioService = true;
-      print('✅ AudioService inicializado correctamente');
       
-      _setupAudioServiceListeners();
+      print('✅ AudioService inicializado correctamente');
+      print('📱 AudioService running: ${AudioService.running}');
+      
     } catch (e) {
-      print('⚠️ AudioService falló: $e');
+      print('❌ AudioService falló: $e');
+      print('📱 Detalles del error: ${e.runtimeType}');
       _audioHandler = null;
       _useAudioService = false;
     }
@@ -96,11 +121,13 @@ class MusicService {
     _setupFallbackListeners();
   }
 
-  void _setupAudioServiceListeners() {
-    if (_audioHandler == null) return;
+  void _setupListeners() {
+    if (!_useAudioService || _audioHandler == null) return;
     
     try {
+      // Listener para cambios en la canción actual
       _audioHandler!.mediaItem.listen((mediaItem) {
+        print('🎵 MediaItem cambió: ${mediaItem?.title ?? 'null'}');
         if (mediaItem != null) {
           final song = File(mediaItem.id);
           if (_songs.contains(song)) {
@@ -111,11 +138,19 @@ class MusicService {
           _currentSong = null;
           _currentSongController.add(null);
         }
-      }).onError((error) {
-        print('Error en mediaItem listener: $error');
+      }, onError: (error) {
+        print('❌ Error en mediaItem listener: $error');
       });
+
+      // Listener para el estado de reproducción
+      _audioHandler!.playbackState.listen((state) {
+        print('🎵 PlaybackState: playing=${state.playing}, processingState=${state.processingState}');
+      }, onError: (error) {
+        print('❌ Error en playbackState listener: $error');
+      });
+
     } catch (e) {
-      print('Error configurando listeners de AudioService: $e');
+      print('❌ Error configurando listeners: $e');
     }
   }
 
@@ -127,7 +162,7 @@ class MusicService {
         playNext();
       }
     }).onError((error) {
-      print('Error en fallback listener: $error');
+      print('❌ Error en fallback listener: $error');
     });
   }
 
@@ -135,44 +170,40 @@ class MusicService {
     if (!Platform.isAndroid) return;
 
     try {
-      final permissions = <Permission>[];
+      print('🔐 Solicitando permisos...');
       
-      // Permisos básicos
-      permissions.addAll([
+      final permissions = <Permission>[
         Permission.audio,
         Permission.notification,
         Permission.storage,
-      ]);
-      
-      // Android 11+ - Gestión de almacenamiento externo
-      try {
-        final manageStorageStatus = await Permission.manageExternalStorage.status;
-        if (manageStorageStatus.isDenied) {
-          permissions.add(Permission.manageExternalStorage);
-        }
-      } catch (e) {
-        print('Dispositivo no soporta manageExternalStorage: $e');
-      }
-      
+      ];
+
       final statuses = await permissions.request();
       
       for (final permission in permissions) {
         final status = statuses[permission];
-        print('Permiso $permission: $status');
+        print('🔐 Permiso $permission: $status');
+        if (status != PermissionStatus.granted) {
+          print('⚠️ Permiso $permission NO concedido');
+        }
       }
-      
+
     } catch (e) {
-      print('Error solicitando permisos: $e');
+      print('❌ Error solicitando permisos: $e');
     }
   }
 
   Future<void> loadSongs() async {
     try {
       print('🔄 Cargando canciones...');
-      _songs = await FileUtils.getAllAudioFiles();
+      final newSongs = await FileUtils.getAllAudioFiles();
+      _songs = newSongs;
       _songsController.add(_songs);
       
       print('🎵 ${_songs.length} canciones encontradas');
+      if (_songs.isNotEmpty) {
+        print('🎵 Primera canción: ${_songs.first.path}');
+      }
       
       // Actualizar playlist
       if (_useAudioService && _audioHandler != null) {
@@ -194,25 +225,42 @@ class MusicService {
 
   Future<void> playSong(File song) async {
     try {
+      print('🎵 === INICIANDO REPRODUCCIÓN ===');
+      print('🎵 Archivo: ${song.path}');
+      print('🎵 Existe: ${await song.exists()}');
+      print('🎵 Usar AudioService: $_useAudioService');
+      
       if (!await song.exists()) {
         print('❌ Archivo no existe: ${song.path}');
         return;
       }
       
-      print('▶️ Reproduciendo: ${getSongName(song)}');
       _currentSong = song;
       
       if (_useAudioService && _audioHandler != null) {
+        print('🎵 Reproduciendo con AudioService...');
         await _audioHandler!.playSong(song);
+        
+        // Debug después de iniciar
+        print('🎵 AudioService running después: ${AudioService.running}');
+        _audioHandler!.debugStatus();
       } else {
-        // Usar reproductor básico
+        print('🎵 Reproduciendo con fallback player...');
         await _fallbackPlayer!.setFilePath(song.path);
         await _fallbackPlayer!.play();
         _currentSongController.add(song);
       }
       
+      print('✅ Comando de reproducción enviado');
+      
+      // Verificar el estado después de 2 segundos
+      Timer(const Duration(seconds: 2), () {
+        _debugServiceStatus();
+      });
+      
     } catch (e) {
       print('❌ Error reproduciendo canción: $e');
+      print('❌ Stack trace: ${StackTrace.current}');
     }
   }
 
@@ -222,8 +270,12 @@ class MusicService {
 
   Future<void> pauseResume() async {
     try {
+      print('🎵 === PAUSE/RESUME ===');
       if (_useAudioService && _audioHandler != null) {
-        if (_audioHandler!.audioPlayer.playing) {
+        final isPlaying = _audioHandler!.audioPlayer.playing;
+        print('🎵 Estado actual: playing=$isPlaying');
+        
+        if (isPlaying) {
           await _audioHandler!.pause();
         } else {
           await _audioHandler!.play();
@@ -241,6 +293,7 @@ class MusicService {
   }
 
   Future<void> playNext() async {
+    print('🎵 === SIGUIENTE CANCIÓN ===');
     if (_useAudioService && _audioHandler != null) {
       await _audioHandler!.skipToNext();
     } else {
@@ -249,6 +302,7 @@ class MusicService {
   }
 
   Future<void> playPrevious() async {
+    print('🎵 === CANCIÓN ANTERIOR ===');
     if (_useAudioService && _audioHandler != null) {
       await _audioHandler!.skipToPrevious();
     } else {
@@ -299,6 +353,26 @@ class MusicService {
       rethrow;
     }
   }
+
+  // Método de debugging
+  void _debugServiceStatus() {
+    print('\n🔍 === DEBUG SERVICE STATUS ===');
+    print('🔍 MusicService inicializado: $_isInitialized');
+    print('🔍 Usar AudioService: $_useAudioService');
+    print('🔍 AudioService running: ${AudioService.running}');
+    print('🔍 AudioHandler null: ${_audioHandler == null}');
+    print('🔍 Canciones cargadas: ${_songs.length}');
+    print('🔍 Canción actual: ${_currentSong?.path ?? 'null'}');
+    
+    if (_useAudioService && _audioHandler != null) {
+      print('🔍 AudioPlayer playing: ${_audioHandler!.audioPlayer.playing}');
+      print('🔍 AudioPlayer state: ${_audioHandler!.audioPlayer.processingState}');
+    }
+    print('🔍 ================================\n');
+  }
+
+  // Método público para debugging
+  void debugStatus() => _debugServiceStatus();
 
   void dispose() {
     print('🔄 Disposing MusicService...');

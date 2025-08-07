@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import '../services/music_service.dart';
+import '../services/music_service.dart'; // Importar el MusicService corregido
 import '../services/download_service.dart';
 import '../models/download_item.dart';
-import '../widgets/mini_player.dart';
+import '../widgets/mini_player.dart'; // Usar el mini player original
 import 'music/music_page.dart';
 import 'music/full_player_page.dart';
 import 'downloads/downloads_page.dart';
@@ -18,7 +18,7 @@ class MainPage extends StatefulWidget {
 
 class _MainPageState extends State<MainPage> with TickerProviderStateMixin {
   late TabController _tabController;
-  final MusicService _musicService = MusicService();
+  final MusicService _musicService = MusicService(); // Usar singleton
   bool _isInitializing = true;
   String _errorMessage = '';
   
