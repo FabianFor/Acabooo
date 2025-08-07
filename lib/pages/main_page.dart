@@ -25,7 +25,6 @@ class _MainPageState extends State<MainPage> with TickerProviderStateMixin {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _musicService.initialize();
-    DownloadService.initialize();
   }
 
   @override

@@ -16,7 +16,5 @@ class AppTheme {
 }
 
 class AppConstants {
-  static const String notificationChannelId = 'download_channel';
-  static const String notificationChannelName = 'Descargas de Música';
   static const String serverUrl = 'https://servermusica-1.onrender.com';
 }

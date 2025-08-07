@@ -44,14 +44,6 @@ class DownloadItemWidget extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             _buildProgressIndicator(),
-            if (item.status == DownloadStatus.downloading ||
-                item.status == DownloadStatus.preparing) ...[
-              const SizedBox(height: 4),
-              const Text(
-                'Descarga en segundo plano activa',
-                style: TextStyle(color: Colors.blue, fontSize: 11),
-              ),
-            ],
           ],
         ),
       ),
@@ -87,18 +79,32 @@ class DownloadItemWidget extends StatelessWidget {
 
   Widget _buildProgressIndicator() {
     switch (item.status) {
+      case DownloadStatus.preparing:
+        return Column(
+          children: [
+            LinearProgressIndicator(
+              backgroundColor: Colors.grey[700],
+              valueColor: const AlwaysStoppedAnimation<Color>(Colors.orange),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${item.progress}% - ${item.filename.contains('Despertando') ? 'Despertando servidor...' : 'Preparando...'}',
+              style: const TextStyle(color: Colors.orange, fontSize: 12),
+            ),
+          ],
+        );
       case DownloadStatus.downloading:
         return Column(
           children: [
             LinearProgressIndicator(
-              value: item.progress / 100,
+              value: item.progress > 0 ? item.progress / 100 : null,
               backgroundColor: Colors.grey[700],
               valueColor: const AlwaysStoppedAnimation<Color>(Colors.green),
             ),
             const SizedBox(height: 4),
             Text(
-              '${item.progress}% - Descargando en segundo plano',
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
+              '${item.progress}% - Descargando del servidor...',
+              style: const TextStyle(color: Colors.green, fontSize: 12),
             ),
           ],
         );
@@ -109,13 +115,8 @@ class DownloadItemWidget extends StatelessWidget {
         );
       case DownloadStatus.completed:
         return const Text(
-          'Descarga completada ✓',
+          'Descarga completada ✓ - Guardado localmente',
           style: TextStyle(color: Colors.green, fontSize: 12),
-        );
-      case DownloadStatus.preparing:
-        return const Text(
-          'Preparando descarga en segundo plano...',
-          style: TextStyle(color: Colors.orange, fontSize: 12),
         );
     }
   }

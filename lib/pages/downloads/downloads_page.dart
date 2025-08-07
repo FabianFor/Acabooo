@@ -12,6 +12,7 @@ class DownloadsPage extends StatefulWidget {
 
 class _DownloadsPageState extends State<DownloadsPage> {
   final TextEditingController _urlController = TextEditingController();
+  bool _isDownloading = false;
 
   @override
   Widget build(BuildContext context) {
@@ -57,9 +58,18 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     ),
                     const SizedBox(height: 12),
                     ElevatedButton.icon(
-                      onPressed: _addDownload,
-                      icon: const Icon(Icons.add_to_queue),
-                      label: const Text('Descargar en Segundo Plano'),
+                      onPressed: _isDownloading ? null : _addDownload,
+                      icon: _isDownloading 
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                            ),
+                          )
+                        : const Icon(Icons.cloud_download),
+                      label: Text(_isDownloading ? 'Descargando...' : 'Descargar'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.green,
                         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -67,7 +77,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'La descarga continuará aunque cierres la app',
+                      'El servidor procesará el audio y lo guardará localmente',
                       style: TextStyle(color: Colors.grey, fontSize: 12),
                       textAlign: TextAlign.center,
                     ),
@@ -81,7 +91,8 @@ class _DownloadsPageState extends State<DownloadsPage> {
               stream: DownloadService.downloadsStream,
               builder: (context, snapshot) {
                 final downloads = snapshot.data ?? {};
-                final downloadsList = downloads.values.toList();
+                final downloadsList = downloads.values.toList()
+                  ..sort((a, b) => b.id.compareTo(a.id)); // Más recientes primero
                 
                 if (downloadsList.isEmpty) {
                   return const Center(
@@ -124,17 +135,28 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
   Future<void> _addDownload() async {
     final url = _urlController.text.trim();
+    
+    // Validar URL
+    if (url.isEmpty) {
+      _showMessage('Por favor ingresa una URL', isError: true);
+      return;
+    }
+    
     if (!url.contains('youtube.com') && !url.contains('youtu.be')) {
       _showMessage('URL no válida. Debe ser un enlace de YouTube', isError: true);
       return;
     }
 
+    setState(() => _isDownloading = true);
+
     try {
       await DownloadService.addDownload(url);
       _urlController.clear();
-      _showMessage('Descarga iniciada en segundo plano');
+      _showMessage('Descarga iniciada. El servidor está procesando...');
     } catch (e) {
       _showMessage(e.toString(), isError: true);
+    } finally {
+      setState(() => _isDownloading = false);
     }
   }
 
@@ -144,6 +166,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
         content: Text(message),
         backgroundColor: isError ? Colors.red : Colors.green,
         behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: isError ? 4 : 2),
       ),
     );
   }

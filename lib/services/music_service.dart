@@ -2,17 +2,17 @@ import 'dart:async';
 import 'dart:io';
 import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:audio_service/audio_service.dart';
 import '../utils/file_utils.dart';
+import 'audio_handler.dart';
 
 class MusicService {
   static final MusicService _instance = MusicService._internal();
   factory MusicService() => _instance;
   MusicService._internal();
 
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  late MyAudioHandler? _audioHandler;
   List<File> _songs = [];
-  File? _currentSong;
-  int _currentIndex = 0;
   bool _isInitialized = false;
   
   final _songsController = StreamController<List<File>>.broadcast();
@@ -22,25 +22,52 @@ class MusicService {
   Stream<File?> get currentSongStream => _currentSongController.stream;
   
   List<File> getCurrentSongs() => _songs;
-  File? getCurrentSong() => _currentSong;
+  File? getCurrentSong() => _audioHandler?.currentSong;
   
   List<File> get songs => _songs;
-  File? get currentSong => _currentSong;
-  AudioPlayer get audioPlayer => _audioPlayer;
+  File? get currentSong => _audioHandler?.currentSong;
+  AudioPlayer get audioPlayer => _audioHandler?.audioPlayer ?? AudioPlayer();
 
   Future<void> initialize() async {
     if (_isInitialized) return;
     
-    await _requestPermissions();
-    await loadSongs();
-    _setupAudioPlayer();
-    _isInitialized = true;
+    try {
+      // Inicializar AudioService con configuración simplificada
+      _audioHandler = await AudioService.init(
+        builder: () => MyAudioHandler(),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.example.mi_musica_app.channel',
+          androidNotificationChannelName: 'Fabichelo Music',
+          androidNotificationOngoing: true,
+        ),
+      );
+
+      await _audioHandler!.initialize();
+      await _requestPermissions();
+      await loadSongs();
+      _setupListeners();
+      _isInitialized = true;
+    } catch (e) {
+      print('Error inicializando AudioService: $e');
+      // Continuar sin AudioService si falla
+      await _requestPermissions();
+      await loadSongs();
+      _isInitialized = true;
+    }
   }
 
-  void _setupAudioPlayer() {
-    _audioPlayer.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        playNext();
+  void _setupListeners() {
+    if (_audioHandler == null) return;
+    
+    // Escuchar cambios en la canción actual desde el AudioHandler
+    _audioHandler!.mediaItem.listen((mediaItem) {
+      if (mediaItem != null) {
+        final song = File(mediaItem.id);
+        if (_songs.contains(song)) {
+          _currentSongController.add(song);
+        }
+      } else {
+        _currentSongController.add(null);
       }
     });
   }
@@ -80,10 +107,15 @@ class MusicService {
       _songs = audioFiles;
       _songsController.add(_songs);
       
-      if (_currentSong != null && !_songs.contains(_currentSong)) {
-        _currentSong = null;
+      // Actualizar playlist en el AudioHandler
+      if (_audioHandler != null) {
+        _audioHandler!.setPlaylist(_songs);
+      }
+      
+      // Verificar si la canción actual sigue existiendo
+      final currentSong = _audioHandler?.currentSong;
+      if (currentSong != null && !_songs.contains(currentSong)) {
         _currentSongController.add(null);
-        _currentIndex = 0;
       }
       
     } catch (e) {
@@ -98,32 +130,16 @@ class MusicService {
         return;
       }
       
-      _currentSong = song;
-      _currentIndex = _songs.indexOf(song);
-      
-      _currentSongController.add(_currentSong);
-      
-      if (_audioPlayer.audioSource != null) {
-        final currentPath = (_audioPlayer.audioSource as UriAudioSource?)?.uri.toFilePath();
-        if (currentPath == song.path) {
-          if (_audioPlayer.playing) {
-            await _audioPlayer.pause();
-          } else {
-            await _audioPlayer.play();
-          }
-          return;
-        }
+      if (_audioHandler != null) {
+        await _audioHandler!.playSong(song);
+      } else {
+        // Fallback: reproducir sin AudioService
+        print('AudioHandler no disponible, reproduciendo sin controles de medios');
+        _currentSongController.add(song);
       }
-      
-      await _audioPlayer.stop();
-      await _audioPlayer.setFilePath(song.path);
-      await _audioPlayer.play();
       
     } catch (e) {
-      if (_currentSong == null) {
-        _currentSong = song;
-        _currentSongController.add(_currentSong);
-      }
+      print('Error reproduciendo canción: $e');
     }
   }
 
@@ -133,35 +149,35 @@ class MusicService {
 
   Future<void> pauseResume() async {
     try {
-      if (_audioPlayer.playing) {
-        await _audioPlayer.pause();
-      } else {
-        await _audioPlayer.play();
+      if (_audioHandler != null) {
+        if (_audioHandler!.audioPlayer.playing) {
+          await _audioHandler!.pause();
+        } else {
+          await _audioHandler!.play();
+        }
       }
     } catch (e) {
-      // Handle error
+      print('Error pauseResume: $e');
     }
   }
 
   Future<void> playNext() async {
-    if (_songs.isNotEmpty) {
-      _currentIndex = (_currentIndex + 1) % _songs.length;
-      await playSong(_songs[_currentIndex]);
+    if (_audioHandler != null) {
+      await _audioHandler!.skipToNext();
     }
   }
 
   Future<void> playPrevious() async {
-    if (_songs.isNotEmpty) {
-      _currentIndex = _currentIndex > 0 ? _currentIndex - 1 : _songs.length - 1;
-      await playSong(_songs[_currentIndex]);
+    if (_audioHandler != null) {
+      await _audioHandler!.skipToPrevious();
     }
   }
 
   Future<void> deleteSong(File song) async {
     try {
-      if (_currentSong == song) {
-        await _audioPlayer.stop();
-        _currentSong = null;
+      final currentSong = _audioHandler?.currentSong;
+      if (currentSong == song && _audioHandler != null) {
+        await _audioHandler!.stop();
         _currentSongController.add(null);
       }
       
@@ -169,12 +185,12 @@ class MusicService {
       await loadSongs();
       
     } catch (e) {
-      // Handle error
+      print('Error eliminando canción: $e');
     }
   }
 
   void dispose() {
-    _audioPlayer.dispose();
+    _audioHandler?.dispose();
     _songsController.close();
     _currentSongController.close();
     _isInitialized = false;
